@@ -68,16 +68,20 @@ The book reader is a keyed `DocumentExtractionClient` with middleware around it
 
 ```mermaid
 flowchart LR
-    pdf[PDF] --> log[UseLogging] --> fallback[ScannedPdfFallback]
+    pdf[PDF] --> log[UseLogging] --> fallback[ScannedPageFallback]
     fallback --> pdfpig[PdfPigDocumentExtractionClient<br/>Docstrum layout, headings by font size]
-    fallback -- "text layer under 100 characters" --> raster[PdfPageRasterizer<br/>PDFtoImage, 150 DPI]
+    fallback -- "pages with 100 or fewer characters" --> raster[PdfPageRasterizer<br/>PDFtoImage, 150 DPI]
     raster --> retry[PlainMarkdownRetry] --> vlm[VisionLanguageModelDocumentExtractionClient]
     vlm --> chat[IChatClient<br/>OrderedFailoverChatClient]
     chat --> r1[1. page-reader<br/>Azure OpenAI]
     chat -. on failure .-> r2[2. vision-model<br/>Ollama]
 ```
 
-Only the chat routes that have a connection string are registered. With no routes
+`ScannedPageFallback` runs PdfPig first and counts the text on each page. Only the pages
+with 100 or fewer characters are rendered and sent to the vision model, so a book with a
+few scanned pages pays for those pages only.
+
+`Reading:ChatRoutes` sets the route order. Only the routes that have a connection string are registered. With no routes
 (the `ci` profile) the fallback middleware isn't added, and a scanned book gets no
 chunks.
 

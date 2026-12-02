@@ -34,8 +34,9 @@ connection strings that the AppHost provides.
 | Key | Default | |
 | --- | --- | --- |
 | `Search:MinScore` | `0.35` | Hits below this cosine similarity are dropped |
-| `Reading:MinimumTextCharacters` | `100` | A PDF with less text than this is treated as a scan |
-| `Reading:ForceVision` | `false` | Send every PDF to the vision model (when a chat route exists) |
+| `Reading:ChatRoutes` | `["page-reader", "vision-model"]` | Chat routes for the vision reader, in failover order. A route without a connection string is skipped. |
+| `Reading:MinimumTextCharactersPerPage` | `100` | A page with this many characters of text or fewer is treated as scanned and read by the vision model |
+| `Reading:ForceVision` | `false` | Send every page to the vision model (when a chat route exists) |
 
 ## Swapping things
 

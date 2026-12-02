@@ -16,6 +16,24 @@ This is a sample. It's meant to show **how little code it takes to compose the
 
 You need the .NET SDK 11.0.100, Docker, and PowerShell 7.
 
+### Before you run: a vision model for the scanned book (optional)
+
+One of the demo books is a scan: no text layer, only page images. To read those pages,
+give the service a vision model before you start the app. Either one works, and with
+both, the cloud model goes first and the local one is the fallback. Only pages with
+100 or fewer characters of text go to the vision model; the order is
+`Reading:ChatRoutes` in the service's [appsettings.json](src/Jellyfin.SemanticDiscovery.SemanticService/appsettings.json).
+
+| Option | How |
+| --- | --- |
+| An Azure OpenAI deployment you already have (fast) | `dotnet user-secrets --project src/Jellyfin.SemanticDiscovery.AppHost set ConnectionStrings:page-reader "Endpoint=https://<resource>.openai.azure.com/;Deployment=<vision-model>"`. Auth is your `az login` (Microsoft Entra ID); there are no keys. |
+| A local model in Ollama (private, slower) | `$env:SEMANTIC_DISCOVERY_LOCAL_VISION = "true"` pulls `qwen3-vl:8b-instruct`. |
+
+Without either, everything else still works; the scanned book is just not searchable
+by its contents.
+
+### Start it
+
 ```powershell
 dotnet tool restore
 dotnet build Jellyfin.SemanticDiscovery.slnx
@@ -26,20 +44,6 @@ Aspire starts Qdrant, Ollama (it pulls `embeddinggemma` the first time), the
 semantic service, and Jellyfin with the plugin. `jellyfin-setup` then creates the
 libraries, scans them, indexes everything, and exits. Sign in with the
 credentials in `.data/jellyfin-login.json` and search from the Jellyfin search box.
-
-### Reading the scanned book
-
-One of the demo books is a scan: no text layer, only page images. To read it, give
-the service a vision model. Either one works, and with both, the cloud model goes
-first and the local one is the fallback.
-
-| Option | How |
-| --- | --- |
-| An Azure OpenAI deployment you already have (fast) | `dotnet user-secrets --project src/Jellyfin.SemanticDiscovery.AppHost set ConnectionStrings:page-reader "Endpoint=https://<resource>.openai.azure.com/;Deployment=<vision-model>"`. Auth is your `az login` (Microsoft Entra ID); there are no keys. |
-| A local model in Ollama (private, slower) | `$env:SEMANTIC_DISCOVERY_LOCAL_VISION = "true"` pulls `qwen3-vl:8b-instruct`. |
-
-Without either, everything else still works; the scanned book is just not searchable
-by its contents.
 
 ### Switches
 
