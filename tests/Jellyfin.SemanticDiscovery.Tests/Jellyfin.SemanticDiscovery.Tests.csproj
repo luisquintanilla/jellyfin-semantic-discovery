@@ -19,9 +19,12 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The image-only demo book, so CI renders real pages with PDFtoImage on Linux. -->
+    <!-- The image-only demo book, so CI renders real pages with PDFtoImage on Linux, and a born-digital one. -->
     <None Include="..\..\assets\demo\library\Books\Retrieval Field Notes (2026)\retrieval-field-notes.pdf"
           Link="retrieval-field-notes.pdf"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\assets\demo\library\Books\Tensors for Embeddings (2026)\tensors-for-embeddings.pdf"
+          Link="tensors-for-embeddings.pdf"
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

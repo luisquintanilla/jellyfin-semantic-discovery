@@ -56,39 +56,64 @@ public sealed class ReadingTests
     }
 
     [Fact]
-    public async Task ScannedPdfFallback_keeps_the_text_layer_when_there_is_enough_text()
+    public async Task ScannedPageFallback_keeps_the_text_layer_when_every_page_has_enough_text()
     {
-        FakeReader text = new("A real text layer with plenty of characters.");
-        FakeReader vision = new("from vision");
+        FakeReader text = FakeReader.Pages("A real text layer with plenty of characters.", 5);
+        PageRecorder pages = new();
 
-        ExtractionDocument result = await Fallback(text, vision, minimumCharacters: 10).ExtractAsync(Pdf(), "book.pdf", "application/pdf");
+        ExtractionDocument result = await Fallback(text, pages, minimumCharactersPerPage: 10).ExtractAsync(ScannedBook(), "book.pdf", "application/pdf");
 
         Assert.Same(text.Result, result);
-        Assert.Equal(0, vision.Calls);
+        Assert.Empty(pages.Inputs);
     }
 
     [Fact]
-    public async Task ScannedPdfFallback_sends_the_same_bytes_to_the_vision_reader_when_the_text_layer_is_empty()
+    public async Task ScannedPageFallback_sends_only_the_pages_without_text_to_the_vision_reader_and_keeps_page_order()
     {
-        FakeReader text = new("  ");
-        FakeReader vision = new("from vision");
+        FakeReader text = FakeReader.Pages("A real text layer with plenty of characters.", 5, scannedPages: [2, 4]);
+        PageRecorder pages = new();
 
-        ExtractionDocument result = await Fallback(text, vision, minimumCharacters: 10).ExtractAsync(Pdf(), "scan.pdf", "application/pdf");
+        ExtractionDocument result = await Fallback(text, pages, minimumCharactersPerPage: 10).ExtractAsync(ScannedBook(), "book.pdf", "application/pdf");
 
-        Assert.Same(vision.Result, result);
-        Assert.Equal("%PDF-test", vision.LastInput);
+        Assert.Equal(["book.pdf#page=2", "book.pdf#page=4"], pages.Inputs.Select(i => i.Identifier));
+        Assert.Equal([1, 2, 3, 4, 5], result.Sections.Select(s => s.Sources[0].Page.PageNumber ?? 0));
+        Assert.Equal(
+            ["text layer", "vision", "text layer", "vision", "text layer"],
+            result.Sections.Select(s => s.Elements.Count == 0 ? "vision" : "text layer"));
     }
 
     [Fact]
-    public async Task ScannedPdfFallback_uses_the_vision_reader_when_forced()
+    public async Task ScannedPageFallback_reads_every_page_with_the_vision_reader_when_forced()
     {
-        FakeReader text = new("A real text layer with plenty of characters.");
-        FakeReader vision = new("from vision");
+        FakeReader text = FakeReader.Pages("A real text layer with plenty of characters.", 5);
+        PageRecorder pages = new();
 
-        ExtractionDocument result = await Fallback(text, vision, minimumCharacters: 10, forceVision: true)
-            .ExtractAsync(Pdf(), "book.pdf", "application/pdf");
+        ExtractionDocument result = await Fallback(text, pages, minimumCharactersPerPage: 10, forceVision: true)
+            .ExtractAsync(ScannedBook(), "book.pdf", "application/pdf");
 
-        Assert.Same(vision.Result, result);
+        Assert.Equal(5, pages.Inputs.Count);
+        Assert.Equal([1, 2, 3, 4, 5], result.Sections.Select(s => s.Sources[0].Page.PageNumber ?? 0));
+    }
+    [Fact]
+    public async Task ScannedPageFallback_with_PdfPig_sends_every_page_of_the_scanned_book_and_none_of_a_born_digital_one()
+    {
+        PageRecorder pages = new();
+        ScannedPageFallback reader = new(
+            PageReading.CreateTextReader(), new PdfPageRasterizer(pages), 100, forceVision: false, NullLogger<ScannedPageFallback>.Instance);
+
+        await using (FileStream digital = File.OpenRead("tensors-for-embeddings.pdf"))
+        {
+            await reader.ExtractAsync(digital, "tensors.pdf", "application/pdf");
+        }
+
+        Assert.Empty(pages.Inputs);
+
+        await using (FileStream scanned = File.OpenRead("retrieval-field-notes.pdf"))
+        {
+            await reader.ExtractAsync(scanned, "scan.pdf", "application/pdf");
+        }
+
+        Assert.Equal(Enumerable.Range(1, 5).Select(p => $"scan.pdf#page={p}"), pages.Inputs.Select(i => i.Identifier));
     }
 
     [Fact]
@@ -128,16 +153,41 @@ public sealed class ReadingTests
         using IHost host = Build([]);
 
         Assert.Null(host.Services.GetService<IChatClient>());
-        Assert.Null(Reader(host).GetService(typeof(ScannedPdfFallback)));
+        Assert.Null(Reader(host).GetService(typeof(ScannedPageFallback)));
     }
 
     [Fact]
-    public void AddPageReading_with_a_chat_route_adds_the_scanned_pdf_fallback()
+    public void AddPageReading_with_a_chat_route_adds_the_scanned_page_fallback()
     {
         using IHost host = Build(new() { ["ConnectionStrings:vision-model"] = "Endpoint=http://localhost:1;Model=qwen3-vl:8b-instruct" });
 
         Assert.NotNull(host.Services.GetService<IChatClient>());
-        Assert.NotNull(Reader(host).GetService(typeof(ScannedPdfFallback)));
+        Assert.NotNull(Reader(host).GetService(typeof(ScannedPageFallback)));
+    }
+
+    [Fact]
+    public void ResolveRoutes_follows_the_configured_order_and_skips_routes_without_a_connection_string()
+    {
+        IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Reading:ChatRoutes:0"] = "vision-model",
+            ["Reading:ChatRoutes:1"] = "page-reader",
+            ["ConnectionStrings:vision-model"] = "Endpoint=http://localhost:1;Model=qwen3-vl:8b-instruct",
+        }).Build();
+
+        Assert.Equal(["vision-model"], PageReading.ResolveRoutes(configuration));
+    }
+
+    [Fact]
+    public void ResolveRoutes_rejects_a_route_with_no_provider()
+    {
+        IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Reading:ChatRoutes:0"] = "my-model",
+        }).Build();
+
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => PageReading.ResolveRoutes(configuration));
+        Assert.Contains("'my-model'", error.Message);
     }
 
     private static IHost Build(Dictionary<string, string?> settings)
@@ -153,10 +203,11 @@ public sealed class ReadingTests
     private static DocumentExtractionClient Reader(IHost host) =>
         host.Services.GetRequiredKeyedService<DocumentExtractionClient>(PageReading.BookReader);
 
-    private static ScannedPdfFallback Fallback(FakeReader text, FakeReader vision, int minimumCharacters, bool forceVision = false) =>
-        new(text, vision, minimumCharacters, forceVision, NullLogger<ScannedPdfFallback>.Instance);
+    private static ScannedPageFallback Fallback(FakeReader text, PageRecorder pages, int minimumCharactersPerPage, bool forceVision = false) =>
+        new(text, new PdfPageRasterizer(pages), minimumCharactersPerPage, forceVision, NullLogger<ScannedPageFallback>.Instance);
 
-    private static MemoryStream Pdf() => new("%PDF-test"u8.ToArray());
+    // A real five-page PDF, so the fallback can count and render pages. The fake text reader decides what "text" each page has.
+    private static FileStream ScannedBook() => File.OpenRead("retrieval-field-notes.pdf");
 
     private static ExtractionDocument Document(ExtractionDocumentSection section)
     {
@@ -172,36 +223,37 @@ public sealed class ReadingTests
         return element;
     }
 
-    private sealed class FakeReader : DocumentExtractionClient
+    /// <summary>Stands in for PdfPig: one section per page; a "scanned" page has a section with no text.</summary>
+    private sealed class FakeReader(ExtractionDocument result) : DocumentExtractionClient
     {
-        public FakeReader(string text)
+        public ExtractionDocument Result { get; } = result;
+
+        public static FakeReader Pages(string text, int pageCount, int[]? scannedPages = null)
         {
-            Result = new ExtractionDocument("doc", new TextContent(text));
-            ExtractionDocumentSection section = new(new TextContent(""));
-            section.Elements.Add(new ExtractionDocumentTextElement(new TextContent(text), null));
-            Result.Sections.Add(section);
+            ExtractionDocument document = new("doc", new TextContent(text));
+            for (int page = 1; page <= pageCount; page++)
+            {
+                ExtractionDocumentSection section = OnPage(page, new ExtractionDocumentSection(new TextContent("")));
+                if (scannedPages?.Contains(page) != true)
+                {
+                    section.Elements.Add(new ExtractionDocumentTextElement(new TextContent(text), null));
+                }
+
+                document.Sections.Add(section);
+            }
+
+            return new FakeReader(document);
         }
 
-        public ExtractionDocument Result { get; }
-
-        public int Calls { get; private set; }
-
-        public string? LastInput { get; private set; }
-
-        public override async Task<ExtractionDocument> ExtractAsync(
+        public override Task<ExtractionDocument> ExtractAsync(
             Stream stream, string identifier, string mediaType,
-            DocumentExtractionOptions? options = null, CancellationToken cancellationToken = default)
-        {
-            Calls++;
-            using StreamReader reader = new(stream, leaveOpen: true);
-            LastInput = await reader.ReadToEndAsync(cancellationToken);
-            return Result;
-        }
+            DocumentExtractionOptions? options = null, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result);
     }
 
     private sealed class PageRecorder : DocumentExtractionClient
     {
-        public List<(string MediaType, byte[] Header)> Inputs { get; } = [];
+        public List<(string Identifier, string MediaType, byte[] Header)> Inputs { get; } = [];
 
         public override async Task<ExtractionDocument> ExtractAsync(
             Stream stream, string identifier, string mediaType,
@@ -209,7 +261,7 @@ public sealed class ReadingTests
         {
             byte[] header = new byte[4];
             await stream.ReadExactlyAsync(header, cancellationToken);
-            Inputs.Add((mediaType, header));
+            Inputs.Add((identifier, mediaType, header));
 
             ExtractionDocument page = new(identifier, new TextContent("page text"));
             page.Sections.Add(new ExtractionDocumentSection(new TextContent("page text")));

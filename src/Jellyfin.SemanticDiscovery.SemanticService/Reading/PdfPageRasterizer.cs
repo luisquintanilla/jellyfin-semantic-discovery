@@ -24,29 +24,13 @@ internal sealed class PdfPageRasterizer(DocumentExtractionClient inner) : Delega
         using MemoryStream pdf = new();
         await stream.CopyToAsync(pdf, cancellationToken);
         byte[] bytes = pdf.ToArray();
-        int pageCount = PDFtoImage.Conversion.GetPageCount(bytes);
 
         List<ExtractionDocumentSection> sections = [];
         StringBuilder text = new();
-        for (int i = 0; i < pageCount; i++)
+        for (int pageNumber = 1; pageNumber <= PDFtoImage.Conversion.GetPageCount(bytes); pageNumber++)
         {
-            using MemoryStream png = new();
-            PDFtoImage.Conversion.SavePng(png, bytes, i, options: new(Dpi: 150));
-            png.Position = 0;
-
-            ExtractionDocument page = await base.ExtractAsync(png, $"{identifier}#page={i + 1}", "image/png", options, cancellationToken);
-            ExtractionDocumentSourcePage source = new($"page-{i + 1}", i + 1, null, null, null);
-            foreach (ExtractionDocumentSection section in page.Sections)
-            {
-                // The vision client sees one image, so it can't know the page number. Add it.
-                if (section.Sources.FirstOrDefault()?.Page.PageNumber is null)
-                {
-                    section.Sources.Insert(0, new ExtractionDocumentSourceReference(source, [], null));
-                }
-
-                sections.Add(section);
-            }
-
+            ExtractionDocument page = await ReadPageAsync(bytes, pageNumber, identifier, options, cancellationToken);
+            sections.AddRange(page.Sections);
             if (page.Content is TextContent pageText)
             {
                 text.AppendLine(pageText.Text).AppendLine();
@@ -56,6 +40,29 @@ internal sealed class PdfPageRasterizer(DocumentExtractionClient inner) : Delega
         ExtractionDocument document = new(identifier, new TextContent(text.ToString().TrimEnd()));
         document.Sections.AddRange(sections);
         return document;
+    }
+
+    /// <summary>Renders one page (1-based) to PNG and extracts it with the inner client.</summary>
+    internal async Task<ExtractionDocument> ReadPageAsync(
+        byte[] pdf, int pageNumber, string identifier,
+        DocumentExtractionOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        using MemoryStream png = new();
+        PDFtoImage.Conversion.SavePng(png, pdf, pageNumber - 1, options: new(Dpi: 150));
+        png.Position = 0;
+
+        ExtractionDocument page = await base.ExtractAsync(png, $"{identifier}#page={pageNumber}", "image/png", options, cancellationToken);
+        ExtractionDocumentSourcePage source = new($"page-{pageNumber}", pageNumber, null, null, null);
+        foreach (ExtractionDocumentSection section in page.Sections)
+        {
+            // The vision client sees one image, so it can't know the page number. Add it.
+            if (section.Sources.FirstOrDefault()?.Page.PageNumber is null)
+            {
+                section.Sources.Insert(0, new ExtractionDocumentSourceReference(source, [], null));
+            }
+        }
+
+        return page;
     }
 }
 
