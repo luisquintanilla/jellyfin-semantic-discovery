@@ -27,7 +27,7 @@ both, the cloud model goes first and the local one is the fallback. Only pages w
 | Option | How |
 | --- | --- |
 | An Azure OpenAI deployment you already have (fast) | `dotnet user-secrets --project src/Jellyfin.SemanticDiscovery.AppHost set ConnectionStrings:page-reader "Endpoint=https://<resource>.openai.azure.com/;Deployment=<vision-model>"`. Auth is your `az login` (Microsoft Entra ID); there are no keys. |
-| A local model in Ollama (private, slower) | `$env:SEMANTIC_DISCOVERY_LOCAL_VISION = "true"` pulls `qwen3-vl:8b-instruct`. |
+| A local model in Ollama (private, slower) | `$env:SEMANTIC_DISCOVERY_LOCAL_VISION = "true"` pulls `qwen3-vl:8b-instruct`. Give Ollama a GPU too (`SEMANTIC_DISCOVERY_OLLAMA_GPU`, below). On a CPU each page takes minutes and the requests time out. |
 
 Without either, everything else still works; the scanned book is just not searchable
 by its contents.
@@ -89,12 +89,16 @@ For more extraction patterns (keyed clients, middleware, routing, ingestion), se
 
 ```powershell
 dotnet test tests/Jellyfin.SemanticDiscovery.Tests
-./scripts/Test-EndToEnd.ps1                              # ci profile: text-layer books only
-./scripts/Test-EndToEnd.ps1 -Profile demo -OllamaGpu nvidia  # also reads the scanned book
+./scripts/Test-EndToEnd.ps1                # ci profile: text-layer books only
+./scripts/Test-EndToEnd.ps1 -Profile demo  # also reads the scanned book
 ```
 
 The end-to-end script starts the AppHost, waits for setup, searches Jellyfin over
-its HTTP API, and stops everything.
+its HTTP API, and stops everything. The `demo` profile needs a vision model, set up
+as in [Before you run](#before-you-run-a-vision-model-for-the-scanned-book-optional);
+add `-OllamaGpu nvidia` (or `amd`) if that's the local one. The demo profile keeps
+Qdrant's data between runs, so books that haven't changed aren't read again. Run
+`docker volume rm jellyfin-semantic-discovery-qdrant` to start over.
 
 ## License
 
