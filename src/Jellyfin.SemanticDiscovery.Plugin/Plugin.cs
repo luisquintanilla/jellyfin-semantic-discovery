@@ -1,8 +1,12 @@
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Plugins;
+using MediaBrowser.Model.Plugins;
+using MediaBrowser.Model.Serialization;
 
 namespace Jellyfin.SemanticDiscovery.Plugin;
 
-public sealed class Plugin : BasePlugin
+public sealed class Plugin(IApplicationPaths paths, IXmlSerializer serializer)
+    : BasePlugin<BasePluginConfiguration>(paths, serializer)
 {
     public override string Name => "Semantic Discovery";
 
